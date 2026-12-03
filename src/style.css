@@ -79,10 +79,9 @@ textarea, select {
   border-radius: 7px; background: #181e16; color: inherit;
 }
 textarea { resize: vertical; min-height: 5rem; max-height: 20rem; }
-.actions, .section-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
 .actions { margin-top: .65rem; }
-.section-heading { justify-content: space-between; margin-bottom: .8rem; }
-.section-heading h2 { margin: 0; }
+#game-summary { margin: 0 0 .85rem; overflow-wrap: anywhere; }
 .primary { background: var(--accent); border-color: var(--accent); color: #243019; font-weight: 700; }
 .text-button { background: transparent; border-color: transparent; color: var(--accent); }
 .file-button { position: relative; overflow: hidden; }

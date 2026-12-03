@@ -1,8 +1,21 @@
 import { parseGames as readPgn } from '@mliebelt/pgn-parser'
 import { Chess } from 'chess.js'
 
-export function parseGames(input) {
+function normalizePgn(input) {
   const text = input.trim().replace(/^%[^\n]*/gm, '')
+  if (!text.includes('\\')) return text
+
+  // Match tag strings and PGN comments first so their contents stay verbatim.
+  // Outside those tokens, Markdown can escape line breaks and numbered lists.
+  const tokens = /"(?:\\[^\r\n]|[^"\\\r\n])*"|\{[^}]*\}|;[^\r\n]*|\b(\d+)\\(?=\.)|\\(?=\r?$)/gm
+  return text.replace(tokens, (token, moveNumber) => {
+    if (moveNumber !== undefined) return moveNumber
+    return token === '\\' ? '' : token
+  })
+}
+
+export function parseGames(input) {
+  const text = normalizePgn(input)
   if (!text.trim()) throw new Error('Please import a PGN containing at least one move.')
   let parsed
   try {

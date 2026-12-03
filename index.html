@@ -35,9 +35,10 @@
           <h2>导入棋谱</h2>
           <form id="import-form">
             <label class="sr-only" for="pgn">PGN 棋谱</label>
-            <textarea id="pgn" rows="3" placeholder='粘贴 PGN，例如 1. e4 e5 2. Nf3 *'></textarea>
+            <textarea aria-describedby="error" id="pgn" rows="3" placeholder='粘贴 PGN，例如 1. e4 e5 2. Nf3 *'></textarea>
             <div class="actions">
-              <button class="primary" type="submit">导入文本</button>
+              <button id="analyze" class="primary" type="button" disabled>开始分析</button>
+              <button type="submit">导入文本</button>
               <label class="file-button">上传 .pgn<input id="file" type="file" accept=".pgn,.txt,application/x-chess-pgn,text/plain"></label>
               <button id="sample" type="button" class="text-button">试用示例</button>
             </div>
@@ -45,16 +46,14 @@
           <p id="error" class="error" role="alert" hidden></p>
         </section>
         <section class="panel">
-          <div class="section-heading">
-            <h2>分析结果</h2>
-            <button id="analyze" class="primary" type="button" disabled>开始分析</button>
-          </div>
+          <h2>分析结果</h2>
+          <p id="game-summary" hidden></p>
           <label id="game-picker" class="game-picker" hidden>棋局<select id="games"></select></label>
           <div class="accuracy">
             <div><span>白方准确率</span><strong id="white-accuracy">—</strong></div>
             <div><span>黑方准确率</span><strong id="black-accuracy">—</strong></div>
           </div>
-          <p id="status" role="status">导入棋谱后即可分析。</p>
+          <p id="status" role="status">请粘贴或上传 PGN 棋谱。</p>
           <progress id="progress" value="0" max="1" hidden aria-label="分析进度"></progress>
           <div id="detail" class="detail" hidden></div>
           <ol id="moves" class="moves" aria-label="棋步列表"></ol>

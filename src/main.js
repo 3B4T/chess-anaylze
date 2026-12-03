@@ -5,6 +5,7 @@ import { createStockfishWorker } from './worker.js'
 import './style.css'
 
 const element = id => document.getElementById(id)
+const pgn = element('pgn')
 const board = element('board')
 const gameSelect = element('games')
 const status = element('status')
@@ -15,6 +16,7 @@ const moveList = element('moves')
 const symbols = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' }
 const pieceNames = { k: '王', q: '后', r: '车', b: '象', n: '马', p: '兵' }
 const sample = '[Event "示例 · 愚人杀"]\n[White "白方"]\n[Black "黑方"]\n[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1'
+let importedText
 let games = []
 let game
 let rows = []
@@ -83,7 +85,9 @@ function showPosition() {
   const detail = element('detail')
   const row = rows[ply - 1]
   detail.hidden = !row
-  if (row) {
+  if (!row) {
+    detail.textContent = ''
+  } else {
     const score = row.evaluation.mate !== undefined
       ? `M${row.evaluation.mate > 0 ? '+' : ''}${row.evaluation.mate}`
       : (row.evaluation.cp / 100).toFixed(2)
@@ -134,43 +138,80 @@ function selectGame() {
   game = games[Number(gameSelect.value)]
   rows = []
   ply = 0
+  progress.hidden = true
+  progress.value = 0
   showAccuracy()
   showMoves()
   showPosition()
-  progress.hidden = true
-  analyze.disabled = false
-  status.textContent = `已导入 · ${game.moves.length} 步`
+
+  const summary = element('game-summary')
+  summary.hidden = !game
+  summary.textContent = ''
+  if (game) {
+    const { Event, Result } = game.tags
+    const pairing = `${player('w')} 对 ${player('b')}`
+    summary.textContent = [Event && Event !== '?' ? Event : '', pairing, Result].filter(Boolean).join(' · ')
+    status.textContent = `已导入 · ${game.moves.length} 个半回合`
+  }
 }
 
 function showError(message = '') {
   error.textContent = message
   error.hidden = !message
+  pgn.setAttribute('aria-invalid', String(Boolean(message)))
 }
 
-function importPgn(text) {
+function discardImport() {
+  importedText = undefined
+  games = []
+  gameSelect.replaceChildren()
+  element('game-picker').hidden = true
+  selectGame()
+}
+
+function updateDraft() {
+  importVersion++
+  if (pgn.value === importedText) return
+  if (importedText !== undefined) discardImport()
+  showError()
+  analyze.disabled = !pgn.value.trim()
+  status.textContent = analyze.disabled ? '请粘贴或上传 PGN 棋谱。' : '棋谱待导入，可直接开始分析。'
+}
+
+// Bind the selected game to the exact source displayed beside the analysis button.
+function importDraft() {
+  const text = pgn.value
+  if (text === importedText) return true
   try {
-    const parsed = parseGames(text)
-    games = parsed
+    games = parseGames(text)
+    importedText = text
     gameSelect.replaceChildren(...games.map(({ tags }, index) => {
       const name = [tags.White, tags.Black].filter(Boolean).join(' — ') || tags.Event || '未命名棋局'
       return new Option(`${index + 1}. ${name}`, String(index))
     }))
     element('game-picker').hidden = games.length < 2
     selectGame()
+    analyze.disabled = false
     showError()
+    return true
   } catch (cause) {
-    showError(cause.message)
+    discardImport()
+    showError(`棋谱导入失败。 ${cause.message}`)
+    status.textContent = '请检查棋谱后重试。'
+    analyze.disabled = !text.trim()
+    return false
   }
 }
 
 analyze.addEventListener('click', async () => {
+  if (!importDraft()) return
   if (active) {
     cancel()
-    status.textContent = '分析已取消。'
+    status.textContent = `分析已取消 · ${rows.length} / ${game.moves.length} 个半回合`
     progress.hidden = true
     return
   }
-  if (!game) return
+  const selected = game
   rows = []
   showAccuracy()
   showMoves()
@@ -185,20 +226,22 @@ analyze.addEventListener('click', async () => {
     const worker = createStockfishWorker()
     task = { worker, controller: new AbortController() }
     active = task
-    const results = await analyzeGame(game, worker, {
+    const results = await analyzeGame(selected, worker, {
       signal: task.controller.signal,
       onMove(row, count) {
+        if (active !== task) return
         rows.push(row)
         const rating = moveList.children[count - 1].querySelector('.rating')
         rating.textContent = row.rating
         rating.dataset.rating = row.rating
         progress.value = count
-        status.textContent = `正在分析 ${count} / ${game.moves.length}`
+        status.textContent = `正在分析 ${count} / ${selected.moves.length} 个半回合`
         if (ply === count) showPosition()
       }
     })
+    if (active !== task) return
     showAccuracy(results)
-    status.textContent = `分析完成 · ${results.length} 步`
+    status.textContent = `分析完成 · ${results.length} 个半回合`
   } catch (cause) {
     if (task && active !== task) return
     status.textContent = `分析失败。 ${cause.message}`
@@ -212,33 +255,41 @@ analyze.addEventListener('click', async () => {
   }
 })
 
+pgn.addEventListener('input', updateDraft)
+
 element('import-form').addEventListener('submit', event => {
   event.preventDefault()
   importVersion++
-  importPgn(element('pgn').value)
+  importDraft()
 })
 element('file').addEventListener('change', async event => {
   const file = event.target.files[0]
   event.target.value = ''
   if (!file) return
-  const version = ++importVersion
+  pgn.value = ''
+  updateDraft()
+  const version = importVersion
   if (file.size > 5 * 1024 * 1024) {
-    showError('PGN 文件需小于 5 MB。')
+    showError('请选择不超过 5 MiB 的 PGN 文件。')
     return
   }
   try {
+    status.textContent = '正在读取棋谱文件…'
     const text = await file.text()
     if (version !== importVersion) return
-    element('pgn').value = text
-    importPgn(text)
+    pgn.value = text
+    importDraft()
   } catch {
-    if (version === importVersion) showError('无法读取棋谱文件。')
+    if (version === importVersion) {
+      showError('无法读取棋谱文件。')
+      status.textContent = '请选择文件或粘贴 PGN。'
+    }
   }
 })
 element('sample').addEventListener('click', () => {
   importVersion++
-  element('pgn').value = sample
-  importPgn(sample)
+  pgn.value = sample
+  importDraft()
 })
 gameSelect.addEventListener('change', selectGame)
 element('first').addEventListener('click', () => seek(0))

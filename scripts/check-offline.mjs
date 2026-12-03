@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { access, copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -119,8 +119,8 @@ try {
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text)
     return result.value
   }
-  async function waitFor(expression) {
-    const deadline = Date.now() + 30000
+  async function waitFor(expression, timeout = 30000) {
+    const deadline = Date.now() + timeout
     while (Date.now() < deadline) {
       if (await evaluate(expression)) return
       await delay(100)
@@ -148,8 +148,47 @@ try {
   assert.match(await evaluate('document.querySelector("#detail").textContent'), /Best.*Qh4#/)
   assert.match(await evaluate('document.querySelector("#white-accuracy").textContent'), /^\d+\.\d%$/)
   assert.equal(await evaluate('document.querySelector("#black-accuracy").textContent'), '100.0%')
+  async function replaceInput(text) {
+    await evaluate('document.querySelector("#pgn").focus(); document.querySelector("#pgn").select()')
+    await command('Input.insertText', { text })
+  }
+  async function assertResultsCleared() {
+    assert.equal(await evaluate('document.querySelectorAll("#moves li").length'), 0)
+    assert.equal(await evaluate('document.querySelector("#white-accuracy").textContent'), '—')
+    assert.equal(await evaluate('document.querySelector("#black-accuracy").textContent'), '—')
+    assert.equal(await evaluate('document.querySelector("#detail").hidden'), true)
+  }
+
+  stage = 'paste a replacement game after completing another review'
+  const fixture = new URL('../test/fixtures/reported-game.pgn', import.meta.url)
+  const plain = (await readFile(fixture, 'utf8')).trimEnd()
+  // Chat copies can contain Markdown hard breaks and an escaped first move number.
+  const escaped = plain.replaceAll('\n', '\\\n').replace(/\b1\. d4/, '1\\. d4')
+  await replaceInput(escaped)
+  await assertResultsCleared()
+  await evaluate('document.querySelector("#analyze").click()')
+  await waitFor('document.querySelectorAll("#moves li").length === 98')
+  assert.equal(await evaluate('document.querySelector("#top-player").textContent'), 'PlayerBlack')
+  assert.equal(await evaluate('document.querySelector("#bottom-player").textContent'), 'PlayerWhite')
+  assert.match(await evaluate('document.querySelector("#moves li:first-child").textContent'), /1\.\s*d4/)
+  stage = 'finish analysis of the new 98-ply game offline'
+  await waitFor('/分析完成|分析失败/.test(document.querySelector("#status").textContent)', 240000)
+  assert.match(await evaluate('document.querySelector("#status").textContent'), /分析完成.*98 个半回合/)
+  assert.equal(await evaluate('document.querySelectorAll("#moves .rating[data-rating]").length'), 98)
+  for (const side of ['white', 'black']) {
+    assert.match(await evaluate(`document.querySelector("#${side}-accuracy").textContent`), /^\d+\.\d%$/)
+  }
+  await evaluate('document.querySelector("#last").click()')
+  assert.match(await evaluate('document.querySelector("#position").textContent'), /49(?:…|\.{3})\s*Kc6/)
+
+  stage = 'reject an invalid replacement without restoring the previous review'
+  await replaceInput('1. e5 *')
+  await assertResultsCleared()
+  await evaluate('document.querySelector("#analyze").click()')
+  await waitFor('!document.querySelector("#error").hidden && document.querySelector("#error").textContent.length > 0')
+  await assertResultsCleared()
   assert.deepEqual(browser.networkRequests, [])
-  console.log('Offline file opened, imported a PGN, and found Qh4# with player accuracy.')
+  console.log('Offline import, mate, and full 98-ply replacement review passed.')
 } catch (error) {
   const diagnostic = [stage, error.message, ...(browser?.pageErrors ?? []).slice(-4)].join(' | ').slice(0, 1800)
   const escaped = diagnostic.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
