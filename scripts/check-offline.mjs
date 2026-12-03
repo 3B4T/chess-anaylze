@@ -37,6 +37,7 @@ function openBrowser(binary, temp) {
   let sequence = 0
   let sessionId
   const networkRequests = []
+  const pageErrors = []
   browser.stderr.on('data', chunk => { diagnostics = (diagnostics + chunk).slice(-1500) })
   browser.stdio[4].setEncoding('utf8')
   browser.stdio[4].on('data', chunk => {
@@ -45,6 +46,13 @@ function openBrowser(binary, temp) {
     for (const message of messages) {
       const reply = JSON.parse(message)
       pending.get(reply.id)?.(reply)
+      if (reply.method === 'Runtime.exceptionThrown') {
+        const exception = reply.params.exceptionDetails
+        pageErrors.push((exception.exception?.description || exception.text).slice(0, 240))
+      }
+      if (reply.method === 'Network.loadingFailed') {
+        pageErrors.push(reply.params.type + ' ' + reply.params.errorText)
+      }
       if (reply.method === 'Network.requestWillBeSent' && /^https?:/.test(reply.params.request.url)) {
         networkRequests.push(reply.params.request.url)
       }
@@ -76,7 +84,7 @@ function openBrowser(binary, temp) {
   }
 
   return {
-    command, networkRequests,
+    command, networkRequests, pageErrors,
     async attachPage() {
       const { targetId } = await command('Target.createTarget', { url: 'about:blank' })
       ;({ sessionId } = await command('Target.attachToTarget', { targetId, flatten: true }))
@@ -91,6 +99,7 @@ function openBrowser(binary, temp) {
 const binary = await findBrowser()
 const temp = await mkdtemp(join(tmpdir(), 'chess-offline-'))
 let browser
+let stage = 'start browser'
 try {
   const app = join(temp, 'Chess Analyze.html')
   await copyFile(process.argv[2] || 'release/Chess-Analyze.html', app)
@@ -99,9 +108,12 @@ try {
   browser = openBrowser(binary, temp)
   await browser.attachPage()
   const { command } = browser
+  stage = 'open local HTML'
+  await command('Runtime.enable')
   await command('Network.enable')
-  await command('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 })
-  await command('Page.navigate', { url: pathToFileURL(app).href })
+  await command('Network.setBlockedURLs', { urls: ['http://*', 'https://*', 'ws://*', 'wss://*'] })
+  const navigation = await command('Page.navigate', { url: pathToFileURL(app).href })
+  if (navigation.errorText) throw new Error(navigation.errorText)
   async function evaluate(expression) {
     const { result, exceptionDetails } = await command('Runtime.evaluate', { expression, returnByValue: true })
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text)
@@ -113,13 +125,22 @@ try {
       if (await evaluate(expression)) return
       await delay(100)
     }
-    throw new Error('Timed out: ' + expression + '\n' + await evaluate('document.body?.innerText'))
+    const state = await evaluate(`({
+      title: document.title, ready: document.readyState,
+      status: document.querySelector('#status')?.textContent,
+      error: document.querySelector('#error')?.textContent,
+      body: document.body?.innerText?.slice(0, 240)
+    })`)
+    throw new Error('Timed out waiting for ' + expression + ': ' + JSON.stringify(state))
   }
   await waitFor('document.querySelectorAll(".square").length === 64')
+  stage = 'import PGN'
+  await command('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 })
   const { root } = await command('DOM.getDocument')
   const { nodeId } = await command('DOM.querySelector', { nodeId: root.nodeId, selector: '#file' })
   await command('DOM.setFileInputFiles', { nodeId, files: [file] })
   await waitFor('document.querySelectorAll("#moves li").length === 4')
+  stage = 'analyze moves with Stockfish'
   await evaluate('document.querySelector("#analyze").click()')
   await waitFor('document.querySelector("#status").textContent.includes("分析完成")')
   await evaluate('document.querySelector("#last").click()')
@@ -128,6 +149,11 @@ try {
   assert.equal(await evaluate('document.querySelector("#black-accuracy").textContent'), '100.0%')
   assert.deepEqual(browser.networkRequests, [])
   console.log('Offline file opened, imported a PGN, and found Qh4# with player accuracy.')
+} catch (error) {
+  const diagnostic = [stage, error.message, ...(browser?.pageErrors ?? []).slice(-4)].join(' | ').slice(0, 1800)
+  const escaped = diagnostic.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
+  if (process.env.GITHUB_ACTIONS) console.error('::error title=Offline smoke test::' + escaped)
+  throw error
 } finally {
   await browser?.close()
   await rm(temp, { recursive: true, force: true, maxRetries: 3 })

@@ -2,6 +2,7 @@ name: Check offline release
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,8 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -25,3 +26,40 @@ jobs:
           node scripts/check-offline.mjs "$RUNNER_TEMP/chess-analyze/Chess-Analyze.html"
         env:
           CHROME_NO_SANDBOX: '1'
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: offline-release
+          path: release/*-offline.zip
+          if-no-files-found: error
+  publish:
+    needs: offline
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: offline-release
+      - name: Publish the tested ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          archive="Chess-Analyze-${TAG#v}-offline.zip"
+          test -f "$archive"
+          cat > notes.md <<'NOTES'
+          下载下方的离线 ZIP，解压后用桌面版 Chrome 或 Edge 打开 **Chess-Analyze.html**。从第一次启动起即可断网导入标准 PGN，查看逐步评级和双方准确率。
+          NOTES
+          printf '\nSHA-256\n\n```\n' >> notes.md
+          sha256sum "$archive" >> notes.md
+          printf '```\n' >> notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+            gh release upload "$TAG" "$archive"
+            gh release edit "$TAG" --notes-file notes.md --draft=false --latest
+          else
+            gh release create "$TAG" "$archive" --verify-tag --latest --title "Chess Analyze $TAG · 离线版" --notes-file notes.md
+          fi
