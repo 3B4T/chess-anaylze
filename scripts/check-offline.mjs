@@ -142,7 +142,8 @@ try {
   await waitFor('document.querySelectorAll("#moves li").length === 4')
   stage = 'analyze moves with Stockfish'
   await evaluate('document.querySelector("#analyze").click()')
-  await waitFor('document.querySelector("#status").textContent.includes("分析完成")')
+  await waitFor('/分析完成|分析失败/.test(document.querySelector("#status").textContent)')
+  assert.match(await evaluate('document.querySelector("#status").textContent'), /分析完成/)
   await evaluate('document.querySelector("#last").click()')
   assert.match(await evaluate('document.querySelector("#detail").textContent'), /Best.*Qh4#/)
   assert.match(await evaluate('document.querySelector("#white-accuracy").textContent'), /^\d+\.\d%$/)

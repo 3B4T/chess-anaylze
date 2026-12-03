@@ -15,7 +15,10 @@ function exchange(engine, commands, done, signal, onLine = () => {}) {
       else resolve(line)
     }
     const abort = () => finish(signal.reason)
-    const failed = () => finish(new Error('Stockfish failed to load or stopped unexpectedly.'))
+    const failed = event => {
+      const detail = event.message || 'The worker stopped unexpectedly.'
+      finish(new Error(`Stockfish: ${detail}`))
+    }
     const message = ({ data }) => {
       for (const line of String(data).trim().split('\n')) {
         if (done.test(line)) {
