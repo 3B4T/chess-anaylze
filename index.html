@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#171b16">
+  <title>Chess Analyze</title>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span aria-hidden="true">♞</span> Chess Analyze</div>
+    <span class="engine-name">Stockfish 17.1</span>
+  </header>
+  <main>
+    <section class="intro">
+      <h1>棋局复盘</h1>
+      <p>导入 PGN，查看逐步评级、引擎推荐和双方准确率。</p>
+    </section>
+    <div class="workspace">
+      <section class="board-panel" aria-label="棋盘回放">
+        <div class="player"><span class="dot black"></span><span id="top-player">黑方</span></div>
+        <div id="board" class="board" role="img" aria-label="国际象棋棋盘"></div>
+        <div class="player"><span class="dot white"></span><span id="bottom-player">白方</span></div>
+        <div class="controls">
+          <button id="first" type="button" aria-label="初始局面">|‹</button>
+          <button id="previous" type="button" aria-label="上一步">‹</button>
+          <span id="position">初始局面</span>
+          <button id="next" type="button" aria-label="下一步">›</button>
+          <button id="last" type="button" aria-label="最后一步">›|</button>
+          <button id="flip" type="button" class="flip">翻转</button>
+        </div>
+      </section>
+      <div class="sidebar">
+        <section class="panel">
+          <h2>导入棋谱</h2>
+          <form id="import-form">
+            <label class="sr-only" for="pgn">PGN 棋谱</label>
+            <textarea id="pgn" rows="3" placeholder='粘贴 PGN，例如 1. e4 e5 2. Nf3 *'></textarea>
+            <div class="actions">
+              <button class="primary" type="submit">导入文本</button>
+              <label class="file-button">上传 .pgn<input id="file" type="file" accept=".pgn,.txt,application/x-chess-pgn,text/plain"></label>
+              <button id="sample" type="button" class="text-button">试用示例</button>
+            </div>
+          </form>
+          <p id="error" class="error" role="alert" hidden></p>
+        </section>
+        <section class="panel">
+          <div class="section-heading">
+            <h2>分析结果</h2>
+            <button id="analyze" class="primary" type="button" disabled>开始分析</button>
+          </div>
+          <label id="game-picker" class="game-picker" hidden>棋局<select id="games"></select></label>
+          <div class="accuracy">
+            <div><span>白方准确率</span><strong id="white-accuracy">—</strong></div>
+            <div><span>黑方准确率</span><strong id="black-accuracy">—</strong></div>
+          </div>
+          <p id="status" role="status">导入棋谱后即可分析。</p>
+          <progress id="progress" value="0" max="1" hidden aria-label="分析进度"></progress>
+          <div id="detail" class="detail" hidden></div>
+          <ol id="moves" class="moves" aria-label="棋步列表"></ol>
+          <details>
+            <summary>评级与准确率如何计算</summary>
+            <p>Stockfish 以同一深度评估最佳着法和实战着法，并把评估分换算为估计胜率。胜率损失越大，评级和单步准确率越低。全局准确率为每方单步准确率的平均值。</p>
+            <p>Brilliant 标记引擎确认损失很小、且主变化中确实损失子力的弃子。该规则和准确率均为本应用的估算，其他平台可能给出不同的结果。</p>
+          </details>
+        </section>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
