@@ -50,17 +50,38 @@
           <p id="game-summary" hidden></p>
           <label id="game-picker" class="game-picker" hidden>棋局<select id="games"></select></label>
           <div class="accuracy">
-            <div><span>白方准确率</span><strong id="white-accuracy">—</strong></div>
-            <div><span>黑方准确率</span><strong id="black-accuracy">—</strong></div>
+            <div><span>白方准确率（引擎估算）</span><strong id="white-accuracy">—</strong></div>
+            <div><span>黑方准确率（引擎估算）</span><strong id="black-accuracy">—</strong></div>
           </div>
           <p id="status" role="status">请粘贴或上传 PGN 棋谱。</p>
           <progress id="progress" value="0" max="1" hidden aria-label="分析进度"></progress>
+          <div id="marked-brilliants" hidden></div>
+          <label id="source-picker" hidden>棋步评级来源
+            <select id="rating-source">
+              <option value="engine">引擎估算</option>
+              <option value="chesscom">Chess.com 棋谱标注</option>
+            </select>
+          </label>
+          <section id="rating-summary" aria-labelledby="rating-heading" hidden>
+            <div class="rating-heading">
+              <h3 id="rating-heading">棋步评级</h3>
+              <span id="rating-origin">本地估算</span>
+            </div>
+            <table class="rating-table" aria-labelledby="rating-heading">
+              <thead><tr><th scope="col">类别</th><th scope="col">白方</th><th scope="col">黑方</th></tr></thead>
+              <tbody id="rating-rows"></tbody>
+              <tfoot><tr><th scope="row">合计</th><td id="white-total"></td><td id="black-total"></td></tr></tfoot>
+            </table>
+            <p id="annotation-key" hidden>按 Chess.com 的标注方式解读：$1 Great、$2 Mistake、$3 Brilliant、$4 Blunder、$9 Miss。数字仅统计棋谱内的标记；Best 次数无法从这些标记还原。</p>
+            <p>点击次数可在该方同类棋步间切换。</p>
+          </section>
           <div id="detail" class="detail" hidden></div>
           <ol id="moves" class="moves" aria-label="棋步列表"></ol>
           <details>
             <summary>评级与准确率如何计算</summary>
             <p>Stockfish 以同一深度评估最佳着法和实战着法，并把评估分换算为估计胜率。胜率损失越大，评级和单步准确率越低。全局准确率为每方单步准确率的平均值。</p>
-            <p>Brilliant 标记引擎确认损失很小、且主变化中确实损失子力的弃子。该规则和准确率均为本应用的估算，其他平台可能给出不同的结果。</p>
+            <p><b>Brilliant</b> 标记胜率损失很小、且对方可以通过交换赢得子力的弃子。<b>Great</b> 标记关键局面中的最佳着法，其估计胜率至少比次选高 12 个百分点。</p>
+            <p><b>Miss</b> 表示对手刚给出机会，本步又损失了至少 12 个胜率百分点，并错过至少一半新增优势。每步只计入一个类别。</p>
           </details>
         </section>
       </div>

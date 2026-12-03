@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js'
 import { parseGames, summarize } from './core.js'
 import { analyzeGame } from './engine.js'
+import { chessComRating, rawAnnotation } from './annotations.js'
 import { createStockfishWorker } from './worker.js'
 import './style.css'
 
@@ -13,6 +14,14 @@ const progress = element('progress')
 const analyze = element('analyze')
 const error = element('error')
 const moveList = element('moves')
+const sourceSelect = element('rating-source')
+const ratingLabels = [
+  ['Brilliant', '妙手'], ['Great', '关键好棋'], ['Best', '最佳'],
+  ['Mistake', '失误'], ['Miss', '错失机会'], ['Blunder', '严重失误'],
+  ['Excellent', '优秀'], ['Good', '良好'], ['Inaccuracy', '不够精确']
+]
+const sourceExtras = { Unmarked: '未标注', Other: '其他标注' }
+const annotationLabels = [...ratingLabels.slice(0, 6), ...Object.entries(sourceExtras)]
 const symbols = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' }
 const pieceNames = { k: '王', q: '后', r: '车', b: '象', n: '马', p: '兵' }
 const sample = '[Event "示例 · 愚人杀"]\n[White "白方"]\n[Black "黑方"]\n[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1'
@@ -20,6 +29,7 @@ let importedText
 let games = []
 let game
 let rows = []
+let analysisComplete = false
 let ply = 0
 let flipped = false
 let active
@@ -84,14 +94,36 @@ function showPosition() {
   }
   const detail = element('detail')
   const row = rows[ply - 1]
-  detail.hidden = !row
+  const annotation = rawAnnotation(move)
+  if (move && sourceSelect.value === 'chesscom') {
+    const rating = chessComRating(move)
+    detail.hidden = false
+    detail.textContent = [sourceExtras[rating] ?? rating, annotation].filter(Boolean).join(' · ')
+    return
+  }
+  detail.hidden = !row && !annotation
   if (!row) {
-    detail.textContent = ''
+    detail.textContent = annotation
   } else {
     const score = row.evaluation.mate !== undefined
       ? `M${row.evaluation.mate > 0 ? '+' : ''}${row.evaluation.mate}`
       : (row.evaluation.cp / 100).toFixed(2)
-    detail.textContent = `${row.rating} · 推荐 ${row.bestSan} · ${row.color === 'w' ? '白' : '黑'}方视角 ${score} · 胜率损失 ${row.loss.toFixed(1)} 个百分点`
+    detail.textContent = `引擎估算 ${row.rating} · 推荐 ${row.bestSan} · ${row.color === 'w' ? '白' : '黑'}方视角 ${score} · 胜率损失 ${row.loss.toFixed(1)} 个百分点`
+    let explanation
+    if (row.sacrifice) {
+      const { captureSan, square, gain } = row.sacrifice
+      explanation = `对手可以走 ${captureSan}，在 ${square} 的交换中预计净得 ${gain} 兵值。`
+    } else if (row.rating === 'Great') {
+      const gap = row.bestChance - row.alternativeChance
+      explanation = `次选 ${row.alternativeSan} 的估计胜率比最佳着法低 ${gap.toFixed(1)} 个百分点。`
+    } else if (row.rating === 'Miss') {
+      explanation = `对手上一步让本方的估计胜率增加了 ${row.opportunityGain.toFixed(1)} 个百分点。`
+    }
+    for (const message of [explanation, annotation].filter(Boolean)) {
+      const line = document.createElement('p')
+      line.textContent = message
+      detail.append(line)
+    }
   }
 }
 
@@ -99,6 +131,14 @@ function seek(position) {
   ply = Math.max(0, Math.min(position, game?.moves.length ?? 0))
   showPosition()
   if (ply) moveList.children[ply - 1]?.scrollIntoView({ block: 'nearest', container: 'nearest' })
+}
+
+function showMoveRating(badge, index) {
+  const imported = sourceSelect.value === 'chesscom'
+  const rating = imported ? chessComRating(game.moves[index]) : rows[index]?.rating
+  badge.textContent = sourceExtras[rating] ?? rating ?? ''
+  if (rating) badge.dataset.rating = rating
+  else delete badge.dataset.rating
 }
 
 function showMoves() {
@@ -110,6 +150,7 @@ function showMoves() {
     button.type = 'button'
     label.textContent = moveLabel(move)
     rating.className = 'rating'
+    showMoveRating(rating, index)
     button.append(label, rating)
     button.addEventListener('click', () => seek(index + 1))
     item.append(button)
@@ -118,7 +159,59 @@ function showMoves() {
   moveList.replaceChildren(...items)
 }
 
-function showAccuracy(results = []) {
+function renderRatingSummary() {
+  const imported = sourceSelect.value === 'chesscom'
+  const results = imported ? game.moves : analysisComplete ? rows : []
+  const labels = imported ? annotationLabels : ratingLabels
+  const section = element('rating-summary')
+  const body = element('rating-rows')
+  body.replaceChildren()
+  section.hidden = !results.length
+  const totals = { w: 0, b: 0 }
+  const groups = new Map(labels.map(([rating]) => [rating, { w: [], b: [] }]))
+  results.forEach((move, index) => {
+    const rating = imported ? chessComRating(move) : move.rating
+    groups.get(rating)[move.color].push(index + 1)
+    totals[move.color]++
+  })
+  element('white-total').textContent = String(totals.w)
+  element('black-total').textContent = String(totals.b)
+  if (!results.length) return
+
+  element('rating-origin').textContent = imported ? 'Chess.com 棋谱标注' : '本地估算'
+  element('annotation-key').hidden = !imported
+  for (const [rating, name] of labels) {
+    const counts = groups.get(rating)
+    if (sourceExtras[rating] && !counts.w.length && !counts.b.length) continue
+    const tr = body.insertRow()
+    const label = document.createElement('th')
+    label.scope = 'row'
+    label.dataset.rating = rating
+    label.textContent = sourceExtras[rating] ?? rating
+    const translation = document.createElement('small')
+    translation.textContent = name
+    if (!sourceExtras[rating]) label.append(translation)
+    tr.append(label)
+
+    for (const color of ['w', 'b']) {
+      const plies = counts[color]
+      const count = document.createElement(plies.length ? 'button' : 'span')
+      count.textContent = imported && rating === 'Best' ? '—' : String(plies.length)
+      count.dataset.rating = rating
+      count.dataset.color = color
+      if (plies.length) {
+        count.type = 'button'
+        count.setAttribute('aria-label', `${color === 'w' ? '白方' : '黑方'} ${rating} 共 ${plies.length} 步，跳转到下一处`)
+        count.addEventListener('click', () => seek(plies.find(index => index > ply) ?? plies[0]))
+      }
+      tr.insertCell().append(count)
+    }
+  }
+}
+
+function showReviewSummary(results = []) {
+  analysisComplete = Boolean(results.length)
+  renderRatingSummary()
   const accuracy = summarize(results)
   for (const [side, id] of [['w', 'white-accuracy'], ['b', 'black-accuracy']]) {
     element(id).textContent = accuracy[side] === null ? '—' : `${accuracy[side].toFixed(1)}%`
@@ -136,11 +229,24 @@ function cancel() {
 function selectGame() {
   cancel()
   game = games[Number(gameSelect.value)]
+  sourceSelect.value = 'engine'
+  element('source-picker').hidden = !game?.moves.some(move => move.pgnNags?.length)
+  const marked = element('marked-brilliants')
+  marked.replaceChildren()
+  for (const [index, move] of (game?.moves ?? []).entries()) {
+    if (!move.pgnNags?.includes('$3')) continue
+    const link = document.createElement('button')
+    link.type = 'button'
+    link.textContent = `棋谱标注 !! · ${moveLabel(move)}`
+    link.addEventListener('click', () => seek(index + 1))
+    marked.append(link)
+  }
+  marked.hidden = !marked.childElementCount
   rows = []
   ply = 0
   progress.hidden = true
   progress.value = 0
-  showAccuracy()
+  showReviewSummary()
   showMoves()
   showPosition()
 
@@ -213,7 +319,7 @@ analyze.addEventListener('click', async () => {
   }
   const selected = game
   rows = []
-  showAccuracy()
+  showReviewSummary()
   showMoves()
   showPosition()
   progress.hidden = false
@@ -232,15 +338,14 @@ analyze.addEventListener('click', async () => {
         if (active !== task) return
         rows.push(row)
         const rating = moveList.children[count - 1].querySelector('.rating')
-        rating.textContent = row.rating
-        rating.dataset.rating = row.rating
+        showMoveRating(rating, count - 1)
         progress.value = count
         status.textContent = `正在分析 ${count} / ${selected.moves.length} 个半回合`
         if (ply === count) showPosition()
       }
     })
     if (active !== task) return
-    showAccuracy(results)
+    showReviewSummary(results)
     status.textContent = `分析完成 · ${results.length} 个半回合`
   } catch (cause) {
     if (task && active !== task) return
@@ -292,6 +397,11 @@ element('sample').addEventListener('click', () => {
   importDraft()
 })
 gameSelect.addEventListener('change', selectGame)
+sourceSelect.addEventListener('change', () => {
+  renderRatingSummary()
+  showMoves()
+  showPosition()
+})
 element('first').addEventListener('click', () => seek(0))
 element('previous').addEventListener('click', () => seek(ply - 1))
 element('next').addEventListener('click', () => seek(ply + 1))
