@@ -22,11 +22,11 @@ async function findBrowser() {
 }
 
 // CDP over pipes keeps the browser test independent of a local HTTP server.
-function openBrowser(binary, temp) {
+function openBrowser(binary, temp, offline) {
   const browser = spawn(binary, [
     '--headless', '--remote-debugging-pipe', '--disable-background-networking',
     '--no-first-run', '--disable-dev-shm-usage', '--disable-quic',
-    '--proxy-server=http://127.0.0.1:1', '--proxy-bypass-list=<-loopback>',
+    ...(offline ? ['--proxy-server=http://127.0.0.1:1', '--proxy-bypass-list=<-loopback>'] : []),
     '--user-data-dir=' + join(temp, 'profile'),
     ...(process.env.CHROME_NO_SANDBOX === '1' ? ['--no-sandbox'] : []),
     'about:blank'
@@ -96,23 +96,31 @@ function openBrowser(binary, temp) {
   }
 }
 
+const target = process.argv[2] || 'release/Chess-Analyze.html'
+const offline = !target.startsWith('https://')
 const binary = await findBrowser()
 const temp = await mkdtemp(join(tmpdir(), 'chess-offline-'))
 let browser
 let stage = 'start browser'
 try {
-  const app = join(temp, 'Chess Analyze.html')
-  await copyFile(process.argv[2] || 'release/Chess-Analyze.html', app)
+  let url = target
+  if (offline) {
+    const app = join(temp, 'Chess Analyze.html')
+    await copyFile(target, app)
+    url = pathToFileURL(app).href
+  }
   const file = join(temp, 'mate.pgn')
   await writeFile(file, '[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1\n')
-  browser = openBrowser(binary, temp)
+  browser = openBrowser(binary, temp, offline)
   await browser.attachPage()
   const { command } = browser
-  stage = 'open local HTML'
+  stage = offline ? 'open local HTML' : 'open hosted application'
   await command('Runtime.enable')
   await command('Network.enable')
-  await command('Network.setBlockedURLs', { urls: ['http://*', 'https://*', 'ws://*', 'wss://*'] })
-  const navigation = await command('Page.navigate', { url: pathToFileURL(app).href })
+  if (offline) {
+    await command('Network.setBlockedURLs', { urls: ['http://*', 'https://*', 'ws://*', 'wss://*'] })
+  }
+  const navigation = await command('Page.navigate', { url })
   if (navigation.errorText) throw new Error(navigation.errorText)
   async function evaluate(expression) {
     const { result, exceptionDetails } = await command('Runtime.evaluate', { expression, returnByValue: true })
@@ -135,7 +143,9 @@ try {
   }
   await waitFor('document.querySelectorAll(".square").length === 64')
   stage = 'import PGN'
-  await command('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 })
+  if (offline) {
+    await command('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 })
+  }
   const { root } = await command('DOM.getDocument')
   const { nodeId } = await command('DOM.querySelector', { nodeId: root.nodeId, selector: '#file' })
   await command('DOM.setFileInputFiles', { nodeId, files: [file] })
@@ -171,7 +181,7 @@ try {
   assert.equal(await evaluate('document.querySelector("#top-player").textContent'), 'PlayerBlack')
   assert.equal(await evaluate('document.querySelector("#bottom-player").textContent'), 'PlayerWhite')
   assert.match(await evaluate('document.querySelector("#moves li:first-child").textContent'), /1\.\s*d4/)
-  stage = 'finish analysis of the new 98-ply game offline'
+  stage = 'finish analysis of the new 98-ply game'
   await waitFor('/分析完成|分析失败/.test(document.querySelector("#status").textContent)', 240000)
   assert.match(await evaluate('document.querySelector("#status").textContent'), /分析完成.*98 个半回合/)
   assert.equal(await evaluate('document.querySelectorAll("#moves .rating[data-rating]").length'), 98)
@@ -187,12 +197,12 @@ try {
   await evaluate('document.querySelector("#analyze").click()')
   await waitFor('!document.querySelector("#error").hidden && document.querySelector("#error").textContent.length > 0')
   await assertResultsCleared()
-  assert.deepEqual(browser.networkRequests, [])
-  console.log('Offline import, mate, and full 98-ply replacement review passed.')
+  if (offline) assert.deepEqual(browser.networkRequests, [])
+  console.log(`${offline ? 'Offline' : 'Hosted'} import, mate, and full 98-ply replacement review passed.`)
 } catch (error) {
   const diagnostic = [stage, error.message, ...(browser?.pageErrors ?? []).slice(-4)].join(' | ').slice(0, 1800)
   const escaped = diagnostic.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')
-  if (process.env.GITHUB_ACTIONS) console.error('::error title=Offline smoke test::' + escaped)
+  if (process.env.GITHUB_ACTIONS) console.error('::error title=Chess Analyze smoke test::' + escaped)
   throw error
 } finally {
   await browser?.close()

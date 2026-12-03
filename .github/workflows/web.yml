@@ -1,0 +1,57 @@
+name: Publish web app
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: publish-web
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build -- --base ./
+      - uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: site
+      - name: Update the published branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          touch dist/.nojekyll
+          printf '%s\n' "$GITHUB_SHA" > dist/revision.txt
+          rsync -a --delete --exclude='.git' dist/ site/
+          git -C site add --all
+          if ! git -C site diff --cached --quiet; then
+            git -C site -c user.name=github-actions -c user.email=github-actions@github.com commit -m "Publish $GITHUB_SHA"
+            git -C site push origin HEAD:gh-pages
+          fi
+          # Branch pushes made with GITHUB_TOKEN need an explicit Pages build.
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
+      - name: Check the live app with Chromium
+        env:
+          CHROME_NO_SANDBOX: '1'
+          SITE_URL: https://3b4t.github.io/chess-anaylze/
+        run: |
+          for attempt in {1..40}; do
+            if curl -fsS --max-time 10 "${SITE_URL}revision.txt?build=$GITHUB_SHA&attempt=$attempt" | cmp -s - dist/revision.txt; then
+              node scripts/check-offline.mjs "${SITE_URL}?build=$GITHUB_SHA"
+              exit 0
+            fi
+            sleep 8
+          done
+          echo "::error::GitHub Pages did not serve the expected revision"
+          exit 1
