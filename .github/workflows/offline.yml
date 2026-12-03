@@ -1,0 +1,27 @@
+name: Check offline release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:offline
+      - run: python3 scripts/package-offline.py
+      - name: Verify the packaged application offline
+        run: |
+          unzip -q release/*-offline.zip -d "$RUNNER_TEMP/chess-analyze"
+          node scripts/check-offline.mjs "$RUNNER_TEMP/chess-analyze/Chess-Analyze.html"
+        env:
+          CHROME_NO_SANDBOX: '1'

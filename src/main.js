@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js'
 import { parseGames, summarize } from './core.js'
-import { analyzeGame, stockfishFile } from './engine.js'
+import { analyzeGame } from './engine.js'
+import { createStockfishWorker } from './worker.js'
 import './style.css'
 
 const element = id => document.getElementById(id)
@@ -181,7 +182,7 @@ analyze.addEventListener('click', async () => {
   analyze.textContent = '取消分析'
   let task
   try {
-    const worker = new Worker(import.meta.env.BASE_URL + 'engine/' + stockfishFile)
+    const worker = createStockfishWorker()
     task = { worker, controller: new AbortController() }
     active = task
     const results = await analyzeGame(game, worker, {

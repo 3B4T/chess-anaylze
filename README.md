@@ -4,6 +4,12 @@
 
 支持单局和多局标准国际象棋 PGN，以及标签、注释、数字评注、变着、升变和 FEN 自定义初始局面。分析沿主线进行。请在原软件中将其他棋谱格式先导出为标准 PGN。Chess960 等变体暂未实现。
 
+## 下载离线版
+
+在 [GitHub Releases](https://github.com/3B4T/chess-anaylze/releases/latest) 的 **Assets** 中下载文件名以 `-offline.zip` 结尾的压缩包。解压后，双击 `Chess-Analyze.html`，用桌面版 Chrome 或 Edge 打开。安装了浏览器的电脑可以从第一次启动起就断网使用，棋盘、棋谱解析器和 Stockfish 引擎都在文件内。
+
+点击 **上传 .pgn** 或粘贴棋谱并点击 **导入文本**，再点 **开始分析**。也可以点击 **试用示例** 体验完整流程。
+
 ## 本地开发
 
 需要 Node.js 20.19+ 或 22.12+。依赖版本由 `package-lock.json` 锁定。
@@ -16,6 +22,18 @@ npm run build
 ```
 
 `npm run preview` 可检查生产构建。构建产物位于 `dist/`，可部署在静态站点上。Stockfish 17.1 Lite 的 JS 与 WASM 随构建提供。引擎在浏览器 Worker 中运行，棋谱无需上传到服务器。
+
+## 构建离线发行包
+
+在完成 `npm ci` 后运行以下命令。断网冒烟测试使用本机 Chrome 或 Chromium，必要时可通过 `CHROME_BIN` 指定可执行文件。打包命令使用 Python 3.8+ 标准库。
+
+```sh
+npm run build:offline
+node scripts/check-offline.mjs release/Chess-Analyze.html
+python3 scripts/package-offline.py
+```
+
+发行包位于 `release/Chess-Analyze-<版本>-offline.zip`，内含应用、使用说明和第三方许可。
 
 ## 分析规则
 
